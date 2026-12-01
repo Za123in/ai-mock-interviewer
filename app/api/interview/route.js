@@ -1,39 +1,131 @@
 import { NextResponse } from "next/server";
-async function callGemini(prompt) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY missing hai. .env.local file mein key add karke server restart karein.");
+
+let cachedModel = null;
+
+function extractJSON(rawText) {
+  const cleaned = rawText.replace(/```json|```/gi, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end === -1) {
+    throw new Error("AI ne valid JSON return nahi kiya.");
+  }
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+
+async function getAvailableModels(apiKey) {
+  const res = await fetch("https://api.groq.com/openai/v1/models", {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  const data = await res.json();
+
+  if (!res.ok) {
+    throw new Error(data?.error?.message || "Groq API key check karein.");
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+  const excluded =
+    /whisper|tts|audio|speech|guard|safeguard|moderation|embed|rerank|playai|orpheus|transcri/i;
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.7,
-        responseMimeType: "application/json",
-      },
-    }),
+  const chatModels = (data.data || [])
+    .filter((m) => m.id && m.active !== false && !excluded.test(m.id))
+    .map((m) => m.id);
+
+  const priority = [
+    "llama-4",
+    "llama-3.3",
+    "qwen",
+    "gpt-oss",
+    "llama",
+    "kimi",
+    "gemma",
+    "deepseek",
+    "mixtral",
+  ];
+
+  chatModels.sort((a, b) => {
+    const pa = priority.findIndex((p) => a.toLowerCase().includes(p));
+    const pb = priority.findIndex((p) => b.toLowerCase().includes(p));
+    return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
   });
 
-  const data = await response.json();
-
-  if (!response.ok) {
-    throw new Error(data?.error?.message || "Gemini API error aa gaya.");
+  if (!chatModels.length) {
+    throw new Error("Aapke Groq account mein koi active chat model nahi mila.");
   }
 
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-  const cleaned = rawText.replace(/```json|```/g, "").trim();
-  return JSON.parse(cleaned);
+  return chatModels.slice(0, 6);
+}
+
+async function callAI(prompt) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "GROQ_API_KEY missing hai. Vercel Environment Variables mein key add karke redeploy karein."
+    );
+  }
+
+  const candidates = cachedModel
+    ? [cachedModel]
+    : await getAvailableModels(apiKey);
+
+  let lastError = "Groq AI error aa gaya.";
+
+  for (const model of candidates) {
+    try {
+      const response = await fetch(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.7,
+            messages: [
+              {
+                role: "system",
+                content:
+                  "You are an expert technical interviewer. Respond ONLY with a valid JSON object. Do not include markdown, explanations, or extra text outside the JSON.",
+              },
+              { role: "user", content: prompt },
+            ],
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        lastError = data?.error?.message || lastError;
+        if (cachedModel === model) cachedModel = null;
+        continue;
+      }
+
+      const rawText = data?.choices?.[0]?.message?.content || "";
+      const parsed = extractJSON(rawText);
+      cachedModel = model;
+      return parsed;
+    } catch (err) {
+      lastError = err.message || lastError;
+      if (cachedModel === model) cachedModel = null;
+    }
+  }
+
+  throw new Error(lastError);
 }
 
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { action, role, level, skills, history = [], questionNumber = 1, totalQuestions = 5 } = body;
+    const {
+      action,
+      role,
+      level,
+      skills,
+      history = [],
+      questionNumber = 1,
+      totalQuestions = 5,
+    } = body;
 
     if (action === "next_question") {
       const historyText = history.length
@@ -69,7 +161,7 @@ Return STRICT JSON in this exact format:
 }
 `;
 
-      const result = await callGemini(prompt);
+      const result = await callAI(prompt);
       return NextResponse.json(result);
     }
 
@@ -114,7 +206,7 @@ Return STRICT JSON in this exact format:
 }
 `;
 
-      const result = await callGemini(prompt);
+      const result = await callAI(prompt);
       return NextResponse.json(result);
     }
 
