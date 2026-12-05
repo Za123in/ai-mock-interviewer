@@ -519,11 +519,11 @@ export default function Home() {
         <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3.5">
             <div className="w-8 h-8 rounded-md bg-stone-900 text-[#FAF9F6] flex items-center justify-center font-serif font-bold text-base tracking-tight">
-              M
+              H
             </div>
             <div className="flex items-baseline gap-2.5">
               <span className="font-semibold text-base tracking-tight text-stone-900">
-                Mockify
+                HireBar
               </span>
               <span className="text-xs text-stone-400 font-mono">
                 / STUDIO ASSESSMENT
