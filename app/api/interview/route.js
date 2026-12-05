@@ -7,7 +7,7 @@ function extractJSON(rawText) {
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start === -1 || end === -1) {
-    throw new Error("AI ne valid JSON return nahi kiya.");
+    throw new Error("Invalid response format received from evaluation engine.");
   }
   return JSON.parse(cleaned.slice(start, end + 1));
 }
@@ -19,7 +19,7 @@ async function getAvailableModels(apiKey) {
   const data = await res.json();
 
   if (!res.ok) {
-    throw new Error(data?.error?.message || "Groq API key check karein.");
+    throw new Error(data?.error?.message || "API key verification failed.");
   }
 
   const excluded =
@@ -48,7 +48,7 @@ async function getAvailableModels(apiKey) {
   });
 
   if (!chatModels.length) {
-    throw new Error("Aapke Groq account mein koi active chat model nahi mila.");
+    throw new Error("No active language models available.");
   }
 
   return chatModels.slice(0, 6);
@@ -58,7 +58,7 @@ async function callAI(prompt) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     throw new Error(
-      "GROQ_API_KEY missing hai. Vercel Environment Variables mein key add karke redeploy karein."
+      "GROQ_API_KEY is missing. Add it to your environment variables."
     );
   }
 
@@ -66,7 +66,7 @@ async function callAI(prompt) {
     ? [cachedModel]
     : await getAvailableModels(apiKey);
 
-  let lastError = "Groq AI error aa gaya.";
+  let lastError = "Service temporarily unavailable.";
 
   for (const model of candidates) {
     try {
@@ -80,12 +80,12 @@ async function callAI(prompt) {
           },
           body: JSON.stringify({
             model,
-            temperature: 0.7,
+            temperature: 0.65,
             messages: [
               {
                 role: "system",
                 content:
-                  "You are an expert technical interviewer. Respond ONLY with a valid JSON object. Do not include markdown, explanations, or extra text outside the JSON.",
+                  "You are a principal engineering interviewer at a top technology firm. Respond ONLY with a valid JSON object. No markdown fences or extra commentary.",
               },
               { role: "user", content: prompt },
             ],
@@ -122,6 +122,7 @@ export async function POST(request) {
       role,
       level,
       skills,
+      interviewerName = "Sarah Jenkins",
       history = [],
       questionNumber = 1,
       totalQuestions = 5,
@@ -132,32 +133,34 @@ export async function POST(request) {
         ? history
             .map(
               (item, idx) =>
-                `Q${idx + 1}: ${item.question}\nCandidate Answer: ${item.answer}`
+                `Q${idx + 1} [${item.topic}]: ${item.question}\nCandidate Verbal/Text Answer: ${item.answer}${
+                  item.code ? `\nCandidate Code/Notes:\n${item.code}` : ""
+                }`
             )
             .join("\n\n")
-        : "No previous questions yet.";
+        : "Session just started. No previous questions.";
 
       const prompt = `
-You are an expert technical interviewer conducting a live mock interview.
-Role: ${role}
-Experience Level: ${level}
-Candidate Skills/Background: ${skills || "General for this role"}
-Current Progress: Question ${questionNumber} of ${totalQuestions}
+You are ${interviewerName}, conducting a realistic 1-on-1 technical interview.
+Target Position: ${role}
+Seniority Level: ${level}
+Candidate Focus Areas: ${skills || "Standard core competencies for this role"}
+Current Round: Question ${questionNumber} of ${totalQuestions}
 
-Previous Q&A:
+Conversation Transcript So Far:
 ${historyText}
 
 Instructions:
-1. Ask ONE crisp, realistic, role-specific interview question (do not repeat previous questions).
-2. Keep the question clear and practical (1-2 sentences max).
-3. If there is a previous answer, provide a short 1-sentence constructive feedback on the candidate's last answer in "lastFeedback". Otherwise set "lastFeedback" to "".
-4. Provide a short 1-word or 2-word topic badge in "topic" (e.g., "System Design", "Problem Solving", "Core Concepts").
+1. Ask ONE sharp, natural, spoken-style interview question (max 2 sentences). Sound like a real human engineering leader—avoid robotic phrasing.
+2. Adaptive Follow-Up Rule: If the candidate's previous answer was vague, overly brief, or missed an edge case, ask a natural follow-up cross-question probing their previous answer. Otherwise, move to a fresh core competency.
+3. In "lastFeedback", write a concise 1-sentence internal panelist observation on their previous answer (or "" if Question 1).
+4. In "topic", provide a crisp 2-word competency tag (e.g., "System Architecture", "Core Fundamentals", "Edge Cases", "Production Tradeoffs").
 
-Return STRICT JSON in this exact format:
+Return STRICT JSON:
 {
-  "question": "Your interview question here",
-  "topic": "Topic Name",
-  "lastFeedback": "Brief feedback on previous answer or empty string"
+  "question": "Your spoken interview question",
+  "topic": "Competency Tag",
+  "lastFeedback": "Brief observation or empty string"
 }
 `;
 
@@ -169,38 +172,41 @@ Return STRICT JSON in this exact format:
       const transcript = history
         .map(
           (item, idx) =>
-            `Q${idx + 1}: ${item.question}\nCandidate Answer: ${item.answer}`
+            `Q${idx + 1} [${item.topic}]: ${item.question}\nCandidate Answer: ${item.answer}${
+              item.code ? `\nCandidate Code/Scratchpad:\n${item.code}` : ""
+            }`
         )
         .join("\n\n");
 
       const prompt = `
-You are a senior hiring manager evaluating a completed mock interview.
-Role: ${role}
-Experience Level: ${level}
-Candidate Skills/Background: ${skills || "Not provided"}
+You are the Hiring Committee Chair reviewing the completed interview transcript for ${role} (${level}).
+Candidate Focus Areas: ${skills || "Not specified"}
 
-Full Interview Transcript:
+Transcript:
 ${transcript}
 
-Evaluate honestly and fairly. If answers are very short, blank, or irrelevant, give realistically low scores.
-Return STRICT JSON in this exact format:
+Grade strictly and realistically like a real hiring committee. Short, generic, or incorrect answers must receive low scores (20-50). Strong, structured answers with concrete tradeoffs receive 80-95.
+
+Return STRICT JSON:
 {
-  "overallScore": 78,
-  "verdict": "Strong Hire | Hire | Borderline | Needs Improvement",
-  "summary": "2-3 sentence professional overall evaluation.",
+  "overallScore": 76,
+  "verdict": "Strong Hire | Hire | Lean Hire | No Hire",
+  "summary": "2-3 sentence executive hiring committee summary.",
   "metrics": {
-    "technical": 80,
-    "clarity": 75,
-    "confidence": 79
+    "technical": 78,
+    "problemSolving": 74,
+    "clarity": 80,
+    "structure": 72,
+    "confidence": 77
   },
-  "strengths": ["Point 1", "Point 2", "Point 3"],
-  "improvements": ["Point 1", "Point 2", "Point 3"],
+  "strengths": ["Concrete strength 1", "Concrete strength 2", "Concrete strength 3"],
+  "improvements": ["Actionable gap 1", "Actionable gap 2", "Actionable gap 3"],
   "questionReviews": [
     {
-      "question": "Exact question text",
+      "question": "Exact question asked",
       "score": 8,
-      "feedback": "Short critique of the candidate's answer.",
-      "betterAnswer": "Concise ideal key points they should have mentioned."
+      "feedback": "Specific critique of what worked and what was missing.",
+      "betterAnswer": "How a top 1% candidate structures the ideal answer."
     }
   ]
 }
@@ -210,10 +216,10 @@ Return STRICT JSON in this exact format:
       return NextResponse.json(result);
     }
 
-    return NextResponse.json({ error: "Invalid action." }, { status: 400 });
+    return NextResponse.json({ error: "Invalid request action." }, { status: 400 });
   } catch (error) {
     return NextResponse.json(
-      { error: error.message || "Server par koi masla aa gaya." },
+      { error: error.message || "Unexpected server error." },
       { status: 500 }
     );
   }
